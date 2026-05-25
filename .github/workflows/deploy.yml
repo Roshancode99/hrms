@@ -1,0 +1,107 @@
+name: Deploy HRMS to Ubuntu Server
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs: 
+  deploy:
+    runs-on: self-hosted
+    name: Deploy to Ubuntu Server
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '18'
+    
+    - name: Create deployment directory
+      run: |
+        mkdir -p /home/bulls/publish/hrms
+        sudo chown -R $USER:$USER /home/bulls/publish/hrms
+    
+    - name: Stop existing application
+      run: |
+        pm2 stop hrms-server || echo "Application not running"
+        pm2 delete hrms-server || echo "Application not found in PM2"
+        pm2 save
+    
+    - name: Copy application files
+      run: |
+        rsync -av --delete \
+          --exclude node_modules \
+          --exclude .git \
+          --exclude logs \
+          --exclude client/dist \
+          --exclude server/dist \
+          --exclude .env \
+          ./ /home/bulls/publish/hrms/
+    
+    - name: Install Client Dependencies for Production
+      run: |
+        cd /home/bulls/publish/hrms/client
+        npm ci
+    
+    - name: Install Server Dependencies for Production
+      run: |
+        cd /home/bulls/publish/hrms/server
+        npm ci
+    
+    - name: Build Client for Production
+      run: |
+        cd /home/bulls/publish/hrms/client
+        npm run build
+    
+    - name: Build Server for Production
+      run: |
+        cd /home/bulls/publish/hrms/server
+        npm run build
+    
+    - name: Generate Prisma Client
+      run: |
+        cd /home/bulls/publish/hrms/server
+        npx prisma generate
+        echo "Prisma client generated"
+    
+    - name: Run Database Migrations
+      run: |
+        cd /home/bulls/publish/hrms/server
+        npx prisma migrate deploy || echo "Migration failed or no migrations to run"
+    
+    - name: Create logs directory with proper permissions
+      run: |
+        mkdir -p /home/bulls/publish/hrms/logs
+        mkdir -p /home/bulls/publish/hrms/server/uploads
+        chown -R $USER:$USER /home/bulls/publish/hrms
+        chmod -R 755 /home/bulls/publish/hrms
+        chmod -R 777 /home/bulls/publish/hrms/logs
+        chmod -R 777 /home/bulls/publish/hrms/server/uploads
+    
+    - name: Start application with PM2
+      run: |
+        cd /home/bulls/publish/hrms
+        pm2 start pm2.config.js
+        pm2 save
+        sudo systemctl restart pm2-root.service
+        sleep 5
+        sudo systemctl status pm2-root.service
+    
+    - name: Verify deployment
+      run: |
+        sleep 10
+        pm2 status
+        curl -f http://localhost:5011/health || echo "Health check failed"
+    
+    - name: Send deployment notification
+      if: always()
+      run: |
+        if [ "${{ job.status }}" == "success" ]; then
+          echo "Deployment successful at $(date)"
+        else
+          echo "❌ Deployment failed at $(date)"
+        fi

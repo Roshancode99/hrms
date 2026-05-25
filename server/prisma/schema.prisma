@@ -1,0 +1,487 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Employee {
+  id                     String           @id @default(uuid())
+  name                   String
+  email                  String           @unique
+  password               String
+  role                   String           @default("Employee")
+  position               String?
+  phone                  String?      
+  teamIds                String[]         @default([]) // Array to store IDs of team members under a team lead
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+  leaves                 Leave[]
+  attendances            Attendance[]
+  dailyReports           DailyReport[]
+  profileImage           String?
+  marksheets             String?
+  aadharCard             String?
+  panCard                String?
+  tasks                  Task[]           @relation("AssignedTasks")
+  salaryStructure        SalaryStructure?
+  salaryRecords          SalaryRecord[]
+  payrollEntries         PayrollEntry[]
+  salarySlips            SalarySlip[]
+  
+  // Simplified: Reimbursement relations
+  reimbursements         Reimbursement[]
+  reviewedReimbursements Reimbursement[]  @relation("ReimbursementReviewer")
+  expenses               Expense[]
+}
+
+model Leave {
+  id        String   @id @default(uuid())
+  employeeId String
+  startDate DateTime
+  endDate   DateTime
+  reason    String
+  status    String   @default("Pending")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  employee  Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model Attendance {
+  id                      String   @id @default(uuid())
+  employeeId              String
+  punchIn                 DateTime
+  punchOut                DateTime?
+  status                  AttendanceStatus @default(UNMARKED)
+  isAdminMarkedHalfDay    Boolean  @default(false)
+  isAdminMarkedOvertime   Boolean  @default(false)
+  createdAt               DateTime @default(now())
+  employee                Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+enum AttendanceStatus {
+  UNMARKED   // Default - not marked by admin
+  PRESENT    // Marked present by admin
+  ABSENT     // Marked absent by admin
+  HALF_DAY   // Marked half day by admin
+  OVERTIME   // Marked overtime by admin
+}
+
+model DailyReport {
+  id          String   @id @default(uuid())
+  employeeId  String
+  reportDate  DateTime
+  description String
+  screenshot1 String?
+  screenshot2 String?
+  screenshot3 String?
+  createdAt   DateTime @default(now())
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model Task {
+  id                      String   @id @default(uuid())
+  employeeId              String
+  employee                Employee @relation("AssignedTasks", fields: [employeeId], references: [id], onDelete: Cascade)
+  employeeEmail           String
+  priority                String
+  subject                 String?  // Added as an optional field for task subject
+  description             String
+  assignedAt              DateTime @default(now())
+  assignedBy              String?
+  acknowledgmentNotes     String?
+  estimatedTimeToComplete String?
+  status                  String   @default("Pending")
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+}
+
+model SalaryStructure {
+  id                    String   @id @default(uuid())
+  employeeId            String   @unique
+  employee              Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  basicPay              Float
+  hra                   Float    @default(0)
+  allowances            Float    @default(0)
+  deductions            Float    @default(0)
+  isActive              Boolean  @default(true)
+  
+  // Step 2 fields
+  payrollType           String   @default("Monthly") // Monthly, Daily, Hourly
+  workingDaysPerMonth   Int      @default(22)
+  workingHoursPerDay    Float    @default(8.0)
+  overtimeRate          Float    @default(1.5) // 1.5x basic rate for overtime
+  lateDeductionRate     Float    @default(0) // Amount deducted per late arrival
+  leaveDeductionType    String   @default("LOP") // LOP (Loss of Pay) or HALF
+  
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  salaryRecords         SalaryRecord[]
+}
+
+model SalaryRecord {
+  id                    String   @id @default(uuid())
+  employeeId            String
+  employee              Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  salaryStructureId     String
+  salaryStructure       SalaryStructure @relation(fields: [salaryStructureId], references: [id], onDelete: Cascade)
+  
+  // Calculation period
+  month                 Int
+  year                  Int
+  
+  // Attendance data
+  totalWorkingDays      Int
+  actualWorkingDays     Int
+  presentDays           Int
+  absentDays            Int
+  lateArrivals          Int
+  totalWorkingHours     Float
+  overtimeHours         Float
+  
+  // Salary calculations
+  basicSalaryEarned     Float
+  hraEarned             Float
+  allowancesEarned      Float
+  overtimePay           Float
+  lateDeductions        Float
+  leaveDeductions       Float
+  grossSalary           Float
+  totalDeductions       Float
+  netSalary             Float
+  
+  // Status
+  status                String   @default("Draft") // Draft, Approved, Paid
+  approvedBy            String?
+  approvedAt            DateTime?
+  paidAt                DateTime?
+  
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  
+  payrollEntries        PayrollEntry[]
+  
+  @@unique([employeeId, month, year])
+}
+
+model PayrollSheet {
+  id                String   @id @default(uuid())
+  title             String   // e.g., "July 2025 Payroll"
+  month             Int
+  year              Int
+  generatedBy       String   // Admin who generated it
+  generatedAt       DateTime @default(now())
+  totalEmployees    Int
+  totalGrossSalary  Float
+  totalNetSalary    Float
+  totalDeductions   Float
+  status            String   @default("Draft") // Draft, Finalized, Paid
+  finalizedAt       DateTime?
+  finalizedBy       String?
+  
+  // Relations
+  payrollEntries    PayrollEntry[]
+  reimbursements    Reimbursement[]
+  
+  @@unique([month, year])
+}
+
+model PayrollEntry {
+  id                String      @id @default(uuid())
+  payrollSheetId    String
+  payrollSheet      PayrollSheet @relation(fields: [payrollSheetId], references: [id], onDelete: Cascade)
+  
+  employeeId        String
+  employee          Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  salaryRecordId    String?
+  salaryRecord      SalaryRecord? @relation(fields: [salaryRecordId], references: [id])
+  
+  // Employee snapshot data (in case employee data changes)
+  employeeName      String
+  employeeEmail     String
+  position          String?
+  
+  // Salary components snapshot
+  basicPay          Float
+  hra               Float
+  allowances        Float
+  deductions        Float
+  presentDays       Int
+  totalWorkingDays  Int
+  grossSalary       Float
+  netSalary         Float
+  
+  // Reimbursement integration
+  reimbursementAmount Float    @default(0) // Total reimbursements added to this payroll entry
+  
+  // Payroll specific
+  paymentStatus     String   @default("Pending") // Pending, Paid, Failed
+  paymentDate       DateTime?
+  paymentReference  String?
+  bankDetails       String?
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  salarySlips       SalarySlip[]
+}
+
+model SalarySlip {
+  id                String   @id @default(uuid())
+  employeeId        String
+  employee          Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  payrollEntryId    String?
+  payrollEntry      PayrollEntry? @relation(fields: [payrollEntryId], references: [id])
+  
+  month             Int
+  year              Int
+  slipNumber        String   @unique // Auto-generated slip number
+  
+  // Slip content (JSON storage for flexibility)
+  slipData          Json     // Flexible storage for slip content
+  pdfPath           String?  // Path to generated PDF
+  emailSent         Boolean  @default(false)
+  emailSentAt       DateTime?
+  
+  generatedAt       DateTime @default(now())
+  generatedBy       String
+  
+  @@unique([employeeId, month, year])
+}
+
+// Simplified Reimbursement Model - No complex category relations
+model Reimbursement {
+  id            String   @id @default(uuid())
+  employeeId    String
+  category      String   // Simple string instead of relation to ReimbursementCategory
+  
+  // Basic claim details
+  description   String
+  amount        Float
+  receiptUrl    String?  // Path to uploaded receipt image/PDF
+  claimDate     DateTime @default(now()) // Date of the expense
+  
+  // Status and workflow
+  status        ReimbursementStatus @default(PENDING)
+  
+  // Approval workflow
+  reviewedBy    String?   // Employee ID who reviewed (Admin/Accounts)
+  reviewedAt    DateTime?
+  reviewComments String?
+  
+  // Payment details
+  paymentMethod PaymentMethod?
+  paidAt        DateTime?
+  
+  // Payroll integration
+  addedToPayrollId String? // Reference to PayrollSheet if added to payroll
+  payrollMonth     Int?    // Which month's payroll this was added to
+  payrollYear      Int?    // Which year's payroll this was added to
+  
+  // Direct transfer details
+  paymentReference String? // Bank transaction reference for direct transfers
+  paymentNotes     String? // Additional payment notes
+  
+  // Metadata
+  submittedAt   DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations - Simplified
+  employee      Employee              @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewer      Employee?             @relation("ReimbursementReviewer", fields: [reviewedBy], references: [id])
+  payrollSheet  PayrollSheet?         @relation(fields: [addedToPayrollId], references: [id])
+
+  @@index([employeeId, status])
+  @@index([status, paymentMethod])
+  @@index([addedToPayrollId])
+}
+
+// Reimbursement Status Enum
+enum ReimbursementStatus {
+  PENDING     // Submitted by employee, awaiting review
+  APPROVED    // Approved by manager/accounts
+  REJECTED    // Rejected with reason
+  PAID        // Payment processed (either via payroll or direct transfer)
+  CANCELLED   // Cancelled by employee
+}
+
+// Payment Method Enum
+enum PaymentMethod {
+  PAYROLL     // Add to next month's salary
+  DIRECT      // Direct bank transfer (manual)
+}
+
+// Expense Tracking Model
+model Expense {
+  id            String   @id @default(uuid())
+  employeeId    String
+  email         String? //i have added this
+  name          String? //i have added this
+  category      String   // Same categories as reimbursement
+  title         String   // Short title for the expense
+  description   String?
+  amount        Float
+  expenseDate   DateTime
+  receiptUrl    String?  // Receipt image/PDF
+  location      String?  // Where the expense occurred
+  
+  // Status tracking
+  status        ExpenseStatus @default(DRAFT)
+  
+  // Reimbursement linking
+  reimbursementSubmitted Boolean @default(false)
+  reimbursementId       String?  // Link to submitted reimbursement
+  
+  // Metadata
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  // Relations
+  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  
+  @@index([employeeId, status])
+  @@index([expenseDate])
+}
+
+// Expense Status Enum
+enum ExpenseStatus {
+  DRAFT       // Being created/edited
+  RECORDED    // Finalized expense record
+  SUBMITTED   // Submitted for reimbursement
+  ARCHIVED    // Completed/archived
+}
+
+// Trading Settings Models
+model TradingSettings {
+  id        String   @id @default(uuid())
+  type      SettingType
+  value     String
+  margin    Float?   // Margin field for server numbers and brokers
+  color     String?  // Color field for tags
+  
+  // Broker-specific fields
+  interest      Float?   // Interest percentage for brokers
+  costPerCr     Float?   // Cost per CR for brokers
+  rackCharge    Float?   // Rack charge for brokers
+  lineCharge    Float?   // Line charge for brokers
+  serverCost    Float?   // Server cost for brokers
+  cardCost      Float?   // Card cost for brokers
+  otherCost     Float?   // Other cost for brokers
+  comment       String?  // Comment for brokers
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  marginHistory MarginAllocationHistory[]
+  brokerChangeHistory BrokerChangeHistory[]
+
+  @@unique([type, value])
+}
+
+// Broker Change History Model
+model BrokerChangeHistory {
+  id            String            @id @default(uuid())
+  brokerId      String?            // ID of the broker (null if deleted)
+  brokerName    String             // Broker name at time of change
+  
+  // Change type
+  changeType    BrokerChangeType  // ADD, EDIT, DELETE
+  
+  // Old values (for EDIT/DELETE)
+  oldData       Json?              // Store complete old broker object
+  
+  // New values (for ADD/EDIT)
+  newData       Json?              // Store complete new broker object
+  
+  // Changed fields (for EDIT - which fields changed)
+  changedFields String[]           @default([]) // e.g., ["margin", "interest", "costPerCr"]
+  
+  // Who made the change
+  changedBy     String             // User email/ID
+  changedAt     DateTime           @default(now())
+  
+  // Optional: Reference to TradingSettings
+  settingId     String?
+  setting       TradingSettings?   @relation(fields: [settingId], references: [id], onDelete: SetNull)
+  
+  @@index([brokerId])
+  @@index([changedAt])
+  @@index([changeType])
+}
+
+// Broker Change Type Enum
+enum BrokerChangeType {
+  ADD
+  EDIT
+  DELETE
+}
+
+// Data Entry Model for Trading Journal
+model DataEntry {
+  id               String   @id @default(uuid())
+  
+  serverNoId       String?  
+  userIdId         String?    
+  strategyId       String? 
+  strategyTypeId   String?  
+  instrumentId     String?  
+  brokerId         String?
+  tagId            String?  
+  
+  
+  serverNo         String   
+  userId           String  
+  strategy         String   
+  strategyType     String   
+  instrument       String   
+  broker           String?
+  market           String?
+  tag              String?  
+  
+  marginAllocated  Float
+  date             DateTime
+  high             Float?   
+  low              Float?   
+  dte              Int?     
+  turnover         Float?   
+  grossPnl         Float
+  cost             Float
+  netPnl           Float
+  backtestPnl      Float?   
+  comments         String? 
+  screenshot       String?  
+  csvFile          String?  
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+// Settings Type Enum
+enum SettingType {
+  SERVER_NUMBER
+  USER_ID
+  STRATEGY
+  STRATEGY_TYPE
+  INSTRUMENT
+  BROKER
+  TAG
+}
+
+// Margin Allocation History Model
+model MarginAllocationHistory {
+  id            String   @id @default(uuid())
+  serverName    String   // Server name at the time of change
+  oldMargin     Float    // Previous margin value
+  newMargin     Float    // New margin value
+  changedBy     String   // Email of user who made the change
+  changedAt     DateTime @default(now())
+  
+ 
+  settingId     String?  // Reference to TradingSettings.id
+  setting       TradingSettings? @relation(fields: [settingId], references: [id])
+  
+  @@index([serverName])
+  @@index([changedAt])
+}
